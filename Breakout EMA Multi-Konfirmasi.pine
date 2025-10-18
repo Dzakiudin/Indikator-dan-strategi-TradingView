@@ -1,0 +1,70 @@
+//@version=6
+indicator("Fibo Model 1 [by User]", shorttitle="Fibo V1", overlay=true)
+
+// --- INPUTS ---
+// Memungkinkan Anda untuk mengubah pengaturan
+fastEmaLen = input.int(25, "Fast EMA")
+slowEmaLen = input.int(50, "Slow EMA")
+bodyMultiplier = input.float(2.0, "Body Multiplier Confirmation")
+
+// --- CALCULATIONS ---
+// Menghitung indikator yang dibutuhkan
+emaFast = ta.ema(close, fastEmaLen)
+emaSlow = ta.ema(close, slowEmaLen)
+
+// Mendapatkan informasi dari candle saat ini dan sebelumnya
+isBullishCandle = close > open
+isBearishCandle = close < open
+
+currentBodySize = math.abs(close - open)
+prevBodySize = math.abs(close[1] - open[1])
+prevLow = low[1]
+prevHigh = high[1] // DITAMBAHKAN: untuk breakout buy
+prevVolume = volume[1]
+
+// --- STRATEGY CONDITIONS FOR SELL ---
+// Menerjemahkan semua aturan Anda menjadi logika kode
+// 1. Kondisi Tren
+isBearishTrend = emaFast < emaSlow
+
+// 2. Kondisi Setup Candle (candle sebelumnya)
+setupCandleIsBullish = isBullishCandle[1]
+setupCandleBelowEma = open[1] < emaFast[1] and close[1] < emaFast[1]
+
+// 3. Kondisi Breakout & Konfirmasi (candle saat ini)
+breakoutCandleIsBearish = isBearishCandle
+breakoutHappens = close < prevLow
+volumeConfirms = volume > prevVolume
+bodyConfirms = currentBodySize >= (prevBodySize * bodyMultiplier)
+
+// Menggabungkan semua kondisi untuk sinyal SELL akhir
+sellSignal = isBearishTrend and setupCandleIsBullish and setupCandleBelowEma and breakoutCandleIsBearish and breakoutHappens and volumeConfirms and bodyConfirms
+
+// --- STRATEGY CONDITIONS FOR BUY ---
+// Logika yang sama persis dengan SELL, tetapi dibalik
+// 1. Kondisi Tren
+isBullishTrend = emaFast > emaSlow
+
+// 2. Kondisi Setup Candle (candle sebelumnya)
+setupCandleIsBearish = isBearishCandle[1]
+setupCandleAboveEma = open[1] > emaFast[1] and close[1] > emaFast[1]
+
+// 3. Kondisi Breakout & Konfirmasi (candle saat ini)
+breakoutCandleIsBullish = isBullishCandle
+breakoutHappensBuy = close > prevHigh
+// 'volumeConfirms' dan 'bodyConfirms' digunakan ulang karena logikanya sama
+
+// Menggabungkan semua kondisi untuk sinyal BUY akhir
+buySignal = isBullishTrend and setupCandleIsBearish and setupCandleAboveEma and breakoutCandleIsBullish and breakoutHappensBuy and volumeConfirms and bodyConfirms
+
+
+// --- PLOTTING ---
+// Menggambar EMA dan sinyal di chart
+plot(emaFast, "Fast EMA", color=color.new(color.aqua, 0))
+plot(emaSlow, "Slow EMA", color=color.new(color.orange, 0))
+
+// Menggambar panah SELL jika semua kondisi terpenuhi
+plotshape(sellSignal, "Sell Signal", style=shape.triangledown, location=location.abovebar, color=color.new(color.red, 0), size=size.normal)
+
+// DITAMBAHKAN: Menggambar panah BUY jika semua kondisi terpenuhi
+plotshape(buySignal, "Buy Signal", style=shape.triangleup, location=location.belowbar, color=color.new(color.green, 0), size=size.normal)

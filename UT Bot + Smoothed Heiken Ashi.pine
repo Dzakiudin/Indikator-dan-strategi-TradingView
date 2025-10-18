@@ -1,0 +1,68 @@
+//@version=5
+indicator("UT Bot + Smoothed Heiken Ashi", overlay=true)
+
+// Input parameters
+keyValue = input.float(1.0, title="Key Value (Sensitivity)")
+atrPeriod = input.int(10, title="ATR Period")
+useHA = input.bool(false, title="Use Heiken Ashi Source?")
+
+// ATR calculation
+atr = ta.atr(atrPeriod)
+nLoss = keyValue * atr
+
+// Source selection
+ha_ticker = ticker.heikinashi(syminfo.tickerid)
+src = useHA ? request.security(ha_ticker, timeframe.period, close) : close
+
+// UT Bot logic
+var float trailStop = na
+trailStop := src > nz(trailStop[1]) and src[1] > nz(trailStop[1]) ? math.max(nz(trailStop[1]), src - nLoss) :
+              src < nz(trailStop[1]) and src[1] < nz(trailStop[1]) ? math.min(nz(trailStop[1]), src + nLoss) :
+              src > nz(trailStop[1]) ? src - nLoss : src + nLoss
+
+var int pos = 0
+pos := src[1] < nz(trailStop[1]) and src > nz(trailStop[1]) ? 1 :
+       src[1] > nz(trailStop[1]) and src < nz(trailStop[1]) ? -1 :
+       nz(pos[1])
+
+ema1 = ta.ema(src, 1)
+above = ta.crossover(ema1, trailStop)
+below = ta.crossover(trailStop, ema1)
+
+buy = src > trailStop and above
+sell = src < trailStop and below
+
+// Smoothed Heiken Ashi Candles
+len1 = input.int(10, title="HA Smooth Length 1")
+len2 = input.int(10, title="HA Smooth Length 2")
+
+emaOpen = ta.ema(open, len1)
+emaClose = ta.ema(close, len1)
+emaHigh = ta.ema(high, len1)
+emaLow = ta.ema(low, len1)
+
+haClose = (emaOpen + emaHigh + emaLow + emaClose) / 4
+var float haOpen = na
+haOpen := na(haOpen[1]) ? (emaOpen + emaClose) / 2 : (haOpen[1] + haClose[1]) / 2
+haHigh = math.max(emaHigh, math.max(haOpen, haClose))
+haLow = math.min(emaLow, math.min(haOpen, haClose))
+
+// Second smoothing
+sHaOpen = ta.ema(haOpen, len2)
+sHaClose = ta.ema(haClose, len2)
+sHaHigh = ta.ema(haHigh, len2)
+sHaLow = ta.ema(haLow, len2)
+
+haColor = sHaClose > sHaOpen ? color.lime : color.red
+plotcandle(sHaOpen, sHaHigh, sHaLow, sHaClose, title="Smoothed HA", color=haColor)
+
+// Plot buy/sell signals
+plotshape(buy, title="Buy", location=location.belowbar, color=color.green, style=shape.labelup, text="Buy")
+plotshape(sell, title="Sell", location=location.abovebar, color=color.red, style=shape.labeldown, text="Sell")
+
+// Candle warna ngikut sinyal UT Bot
+barcolor(buy ? color.green : sell ? color.red : na)
+
+// Alerts
+alertcondition(buy, title="UT Buy Signal", message="UT Buy Signal")
+alertcondition(sell, title="UT Sell Signal", message="UT Sell Signal")

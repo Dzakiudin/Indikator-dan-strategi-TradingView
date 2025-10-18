@@ -1,0 +1,168 @@
+//@version=6
+indicator("Pullback Strategy (EMA + SnR + SnD)", overlay=true)
+
+// =============================================================================
+// 1. INPUT & SETUP
+// =============================================================================
+// --- Pengaturan EMA ---
+ema_fast_len = input.int(50, "Panjang EMA Cepat", group="Pengaturan Dasar")
+ema_slow_len = input.int(200, "Panjang EMA Lambat", group="Pengaturan Dasar")
+
+// --- Pengaturan Support & Resistance (SnR) ---
+enable_snr_pullback = input.bool(true, "Aktifkan Pullback ke SnR (Titik)", group="Pengaturan SnR & SnD")
+pivot_lookback = input.int(10, "Periode Lookback Pivot SnR", group="Pengaturan SnR & SnD")
+show_snr_lines = input.bool(true, "Tampilkan Titik SnR", group="Pengaturan SnR & SnD")
+
+// --- [BARU] Pengaturan Supply & Demand (SnD) ---
+enable_snd_pullback = input.bool(true, "Aktifkan Pullback ke SnD (Zona)", group="Pengaturan SnR & SnD")
+show_snd_zones = input.bool(true, "Tampilkan Zona SnD", group="Pengaturan SnR & SnD")
+
+// --- Pengaturan Sinyal & Risiko ---
+rr_ratio = input.float(2.0, "Rasio Risk/Reward (TP)", group="Pengaturan Sinyal")
+trade_zone_width = input.int(30, "Lebar Zona Trade (Candle)", group="Pengaturan Sinyal")
+shade_pullback_zone = input.bool(true, "Warnai Zona Pullback EMA", group="Pengaturan Sinyal")
+
+
+// =============================================================================
+// 2. KALKULASI & DEFINISI LOGIKA
+// =============================================================================
+// --- Kalkulasi EMA ---
+ema_fast = ta.ema(close, ema_fast_len)
+ema_slow = ta.ema(close, ema_slow_len)
+
+// --- Definisi Tren ---
+is_uptrend = ema_fast > ema_slow
+is_downtrend = ema_fast < ema_slow
+
+// --- Definisi Pola Engulfing ---
+is_bullish_engulfing = close > open and close[1] < open[1] and close > open[1] and open < close[1]
+is_bearish_engulfing = close < open and close[1] > open[1] and close < open[1] and open > close[1]
+
+// --- [REVISI] Deteksi Zona Pullback ---
+// 1. Pullback ke Zona EMA Dinamis
+is_in_ema_buy_zone = low < ema_fast and high > ema_slow
+is_in_ema_sell_zone = high > ema_fast and low < ema_slow
+
+// 2. Pullback ke Level SnR Statis (Pivot)
+latest_pivot_high = ta.pivothigh(high, pivot_lookback, pivot_lookback)
+latest_pivot_low = ta.pivotlow(low, pivot_lookback, pivot_lookback)
+is_in_support_zone = enable_snr_pullback and low <= latest_pivot_low[pivot_lookback] and latest_pivot_low[pivot_lookback] > 0
+is_in_resistance_zone = enable_snr_pullback and high >= latest_pivot_high[pivot_lookback] and latest_pivot_high[pivot_lookback] > 0
+
+// 3. [BARU] Pullback ke Zona SnD Statis (Supply/Demand)
+var float demand_zone_top = na
+var float demand_zone_bottom = na
+var float supply_zone_top = na
+var float supply_zone_bottom = na
+
+// Deteksi zona Demand baru (candle merah diikuti engulfing hijau kuat)
+if is_bullish_engulfing[1] and close[2] < open[2]
+    demand_zone_top := high[2]
+    demand_zone_bottom := low[2]
+
+// Deteksi zona Supply baru (candle hijau diikuti engulfing merah kuat)
+if is_bearish_engulfing[1] and close[2] > open[2]
+    supply_zone_top := high[2]
+    supply_zone_bottom := low[2]
+
+is_in_demand_zone = enable_snd_pullback and low <= demand_zone_top and low >= demand_zone_bottom
+is_in_supply_zone = enable_snd_pullback and high >= supply_zone_bottom and high <= supply_zone_top
+
+// --- Gabungkan semua jenis pullback ---
+pullback_buy_detected = is_in_ema_buy_zone or is_in_support_zone or is_in_demand_zone
+pullback_sell_detected = is_in_ema_sell_zone or is_in_resistance_zone or is_in_supply_zone
+
+// =============================================================================
+// 3. KONDISI SINYAL FINAL
+// =============================================================================
+buy_signal = is_uptrend and pullback_buy_detected and is_bullish_engulfing
+sell_signal = is_downtrend and pullback_sell_detected and is_bearish_engulfing
+
+
+// =============================================================================
+// 4. GAMBAR DI GRAFIK (PLOTTING)
+// =============================================================================
+// --- Plot EMA & Zona Dinamis ---
+ema_fast_plot = plot(ema_fast, "EMA Cepat", color=color.new(color.blue, 0), linewidth=2)
+ema_slow_plot = plot(ema_slow, "EMA Lambat", color=color.new(color.orange, 0), linewidth=2)
+fill_color = is_uptrend ? color.new(color.blue, 90) : color.new(color.red, 90)
+fill(ema_fast_plot, ema_slow_plot, color = shade_pullback_zone ? fill_color : na)
+
+// --- Plot Level SnR ---
+plot(show_snr_lines ? latest_pivot_high : na, "Resistance", color=color.new(color.red, 40), style=plot.style_circles, linewidth=2)
+plot(show_snr_lines ? latest_pivot_low : na, "Support", color=color.new(color.green, 40), style=plot.style_circles, linewidth=2)
+
+// --- [BARU] Plot Zona SnD ---
+var box demand_box = na
+var box supply_box = na
+
+if show_snd_zones
+    if not na(demand_zone_top)
+        box.delete(demand_box)
+        demand_box := box.new(bar_index - pivot_lookback, demand_zone_top, bar_index + 10, demand_zone_bottom, extend=extend.right, border_color=na, bgcolor=color.new(color.green, 85))
+    if not na(supply_zone_top)
+        box.delete(supply_box)
+        supply_box := box.new(bar_index - pivot_lookback, supply_zone_top, bar_index + 10, supply_zone_bottom, extend=extend.right, border_color=na, bgcolor=color.new(color.red, 85))
+
+// --- Plot Sinyal ---
+var label buy_signal_label = na, var box buy_risk_box = na, var box buy_reward_box = na
+var label buy_entry_label = na, var label buy_sl_label = na, var label buy_tp_label = na
+var line buy_entry_line = na, var line buy_sl_line = na, var line buy_tp_line = na
+var label sell_signal_label = na, var box sell_risk_box = na, var box sell_reward_box = na
+var label sell_entry_label = na, var label sell_sl_label = na, var label sell_tp_label = na
+var line sell_entry_line = na, var line sell_sl_line = na, var line sell_tp_line = na
+
+delete_buy_drawings() =>
+    label.delete(buy_signal_label)
+    box.delete(buy_risk_box)
+    box.delete(buy_reward_box)
+    label.delete(buy_entry_label)
+    label.delete(buy_sl_label)
+    label.delete(buy_tp_label)
+    line.delete(buy_entry_line)
+    line.delete(buy_sl_line)
+    line.delete(buy_tp_line)
+
+delete_sell_drawings() =>
+    label.delete(sell_signal_label)
+    box.delete(sell_risk_box)
+    box.delete(sell_reward_box)
+    label.delete(sell_entry_label)
+    label.delete(sell_sl_label)
+    label.delete(sell_tp_label)
+    line.delete(sell_entry_line)
+    line.delete(sell_sl_line)
+    line.delete(sell_tp_line)
+
+if buy_signal
+    delete_buy_drawings()
+    sl = math.min(low, low[1])
+    entry = close
+    risk = math.max(entry - sl, syminfo.mintick)
+    tp = entry + (risk * rr_ratio)
+    buy_signal_label := label.new(bar_index, low, "Long", color=color.green, textcolor=color.white, style=label.style_label_up, yloc=yloc.belowbar)
+    buy_risk_box := box.new(bar_index, entry, bar_index + trade_zone_width, sl, border_color=na, bgcolor=color.new(color.red, 80))
+    buy_reward_box := box.new(bar_index, entry, bar_index + trade_zone_width, tp, border_color=na, bgcolor=color.new(color.green, 80))
+    buy_entry_line := line.new(bar_index, entry, bar_index + trade_zone_width, entry, color=color.new(color.blue, 50))
+    buy_sl_line := line.new(bar_index, sl, bar_index + trade_zone_width, sl, color=color.new(color.red, 50), style=line.style_dashed)
+    buy_tp_line := line.new(bar_index, tp, bar_index + trade_zone_width, tp, color=color.new(color.green, 50), style=line.style_dashed)
+    buy_entry_label := label.new(bar_index + trade_zone_width, entry, "Entry: " + str.tostring(entry, format.mintick), color=color.new(color.blue, 20), textcolor=color.white, style=label.style_label_left)
+    buy_sl_label := label.new(bar_index + trade_zone_width, sl, "SL: " + str.tostring(sl, format.mintick), color=color.new(color.red, 20), textcolor=color.white, style=label.style_label_left)
+    buy_tp_label := label.new(bar_index + trade_zone_width, tp, "TP: " + str.tostring(tp, format.mintick), color=color.new(color.green, 20), textcolor=color.white, style=label.style_label_left)
+
+if sell_signal
+    delete_sell_drawings()
+    sl = math.max(high, high[1])
+    entry = close
+    risk = math.max(sl - entry, syminfo.mintick)
+    tp = entry - (risk * rr_ratio)
+    sell_signal_label := label.new(bar_index, high, "Short", color=color.red, textcolor=color.white, style=label.style_label_down, yloc=yloc.abovebar)
+    sell_risk_box := box.new(bar_index, entry, bar_index + trade_zone_width, sl, border_color=na, bgcolor=color.new(color.red, 80))
+    sell_reward_box := box.new(bar_index, entry, bar_index + trade_zone_width, tp, border_color=na, bgcolor=color.new(color.green, 80))
+    sell_entry_line := line.new(bar_index, entry, bar_index + trade_zone_width, entry, color=color.new(color.blue, 50))
+    sell_sl_line := line.new(bar_index, sl, bar_index + trade_zone_width, sl, color=color.new(color.red, 50), style=line.style_dashed)
+    sell_tp_line := line.new(bar_index, tp, bar_index + trade_zone_width, tp, color=color.new(color.green, 50), style=line.style_dashed)
+    sell_entry_label := label.new(bar_index + trade_zone_width, entry, "Entry: " + str.tostring(entry, format.mintick), color=color.new(color.blue, 20), textcolor=color.white, style=label.style_label_left)
+    sell_sl_label := label.new(bar_index + trade_zone_width, sl, "SL: " + str.tostring(sl, format.mintick), color=color.new(color.red, 20), textcolor=color.white, style=label.style_label_left)
+    sell_tp_label := label.new(bar_index + trade_zone_width, tp, "TP: " + str.tostring(tp, format.mintick), color=color.new(color.green, 20), textcolor=color.white, style=label.style_label_left)
+

@@ -1,0 +1,125 @@
+//@version=5
+indicator("SMC + ICT Aligned Signals", "SMC/ICT+", overlay=true)
+
+// --- PENGATURAN GRUP ---
+group_signal = "SINYAL ENTRY (BARU)"
+group_smc = "SMC (Struktur & Zona)"
+group_ict = "ICT (Waktu & Harga)"
+
+// --- INPUT BARU UNTUK SINYAL ALIGNED ---
+showAlignedSignal = input.bool(true, title="Tampilkan Sinyal Entry (BUY/SELL)", group=group_signal)
+showConflictingSignal = input.bool(false, title="Tampilkan Sinyal Konflik (BOS)", group=group_signal, tooltip="Tampilkan sinyal 'BOS' jika terjadi di zona yang salah. Contoh: BOS Bullish di zona Premium.")
+useKillzoneFilter = input.bool(true, title="Gunakan Filter Killzone untuk Sinyal?", group=group_signal, tooltip="Jika dicentang, sinyal BUY/SELL hanya akan muncul di dalam Killzone.")
+
+// --- PENGATURAN INPUT DARI SMC ---
+showFVG = input.bool(false, title="Tampilkan Fair Value Gaps (FVG)", group=group_smc)
+showOB = input.bool(false, title="Tampilkan Order Blocks (OB)", group=group_smc)
+pivotLookback = input.int(10, title="Lookback Swing Points", group=group_smc)
+
+// --- PENGATURAN INPUT DARI ICT ---
+inp_timezone = input.session("UTC-4", "Timezone", title="Timezone", group=group_ict)
+showKillzones = input.bool(true, "Tampilkan Session Killzones", group=group_ict)
+showPremiumDiscount = input.bool(true, "Tampilkan Premium/Discount Zone", group=group_ict)
+showPDHL = input.bool(true, "Tampilkan Previous Day High/Low", group=group_ict)
+rangeLookback = input.int(240, "Lookback untuk Range P/D", minval=10, group=group_ict)
+
+// --- WARNA ---
+color_premium = color.new(color.red, 95)
+color_discount = color.new(color.green, 95)
+color_buy_signal = color.new(color.green, 0)
+color_sell_signal = color.new(color.red, 0)
+color_conflict_signal = color.new(color.gray, 40)
+colorSMCBullish = color.new(color.blue, 70)
+colorSMCBearish = color.new(color.red, 70)
+
+// --- LOGIKA 1: KONTEKS ICT (WAKTU & HARGA) ---
+// Killzones
+is_london = time("1", "0200-0500", inp_timezone)
+is_ny_am = time("1", "0700-1000", inp_timezone)
+is_ny_pm = time("1", "1300-1600", inp_timezone)
+bool is_in_killzone = is_london or is_ny_am or is_ny_pm
+bgcolor(showKillzones and is_in_killzone ? (is_london ? color.new(color.orange, 92) : (is_ny_am ? color.new(color.blue, 92) : color.new(color.purple, 92))) : na)
+
+// PDH/PDL
+[pdh, pdl] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+plot(showPDHL ? pdh : na, "PDH", color.new(color.white, 50), style=plot.style_stepline)
+plot(showPDHL ? pdl : na, "PDL", color.new(color.white, 50), style=plot.style_stepline)
+
+// Premium/Discount Zones
+var box premiumBox = na
+var box discountBox = na
+highestHigh = ta.highest(high, rangeLookback)
+lowestLow = ta.lowest(low, rangeLookback)
+equilibrium = (highestHigh + lowestLow) / 2
+bool is_in_premium = close > equilibrium
+bool is_in_discount = close < equilibrium
+
+if showPremiumDiscount
+    if na(premiumBox)
+        premiumBox := box.new(bar_index - rangeLookback, highestHigh, bar_index, equilibrium, bgcolor=color_premium, border_color=na, text="PREMIUM", text_color=color.new(color.white, 60), text_size=size.large, text_halign=text.align_right, text_valign=text.align_center)
+        discountBox := box.new(bar_index - rangeLookback, equilibrium, bar_index, lowestLow, bgcolor=color_discount, border_color=na, text="DISCOUNT", text_color=color.new(color.white, 60), text_size=size.large, text_halign=text.align_right, text_valign=text.align_center)
+    else
+        box.set_left(premiumBox, bar_index - rangeLookback)
+        box.set_right(premiumBox, bar_index + 10)
+        box.set_top(premiumBox, highestHigh)
+        box.set_bottom(premiumBox, equilibrium)
+        box.set_left(discountBox, bar_index - rangeLookback)
+        box.set_right(discountBox, bar_index + 10)
+        box.set_top(discountBox, equilibrium)
+        box.set_bottom(discountBox, lowestLow)
+
+
+// --- LOGIKA 2: STRUKTUR SMC (SINYAL) ---
+var float lastPivotHigh = na
+var float lastPivotLow = na
+pivotHigh = ta.pivothigh(high, pivotLookback, pivotLookback)
+pivotLow = ta.pivotlow(low, pivotLookback, pivotLookback)
+if not na(pivotHigh)
+    lastPivotHigh := pivotHigh
+if not na(pivotLow)
+    lastPivotLow := pivotLow
+
+// --- LOGIKA 3: SINYAL GABUNGAN (YANG KAMU MINTA) ---
+if not na(lastPivotHigh) and not na(lastPivotLow)
+    
+    // Cek BOS Bullish
+    if close > lastPivotHigh
+        bool killzoneCheck = useKillzoneFilter ? is_in_killzone : true // Cek killzone HANYA jika opsinya aktif
+        
+        // Kondisi A+ (Aligned): BOS Bullish di zona Discount & Killzone
+        if showAlignedSignal and is_in_discount and killzoneCheck
+            label.new(bar_index, lastPivotHigh, "BUY ▲", color=color_buy_signal, textcolor=color.white, style=label.style_label_up)
+            
+        // Kondisi Konflik: BOS Bullish tapi di zona Premium
+        else if showConflictingSignal and is_in_premium
+            label.new(bar_index, lastPivotHigh, "BOS ⚠", color=color_conflict_signal, textcolor=color.white, style=label.style_label_up)
+            
+        lastPivotHigh := na // Reset
+
+    // Cek BOS Bearish
+    if close < lastPivotLow
+        bool killzoneCheck = useKillzoneFilter ? is_in_killzone : true // Cek killzone HANYA jika opsinya aktif
+        
+        // Kondisi A+ (Aligned): BOS Bearish di zona Premium & Killzone
+        if showAlignedSignal and is_in_premium and killzoneCheck
+            label.new(bar_index, lastPivotLow, "SELL ▼", color=color_sell_signal, textcolor=color.white, style=label.style_label_down)
+            
+        // Kondisi Konflik: BOS Bearish tapi di zona Discount
+        else if showConflictingSignal and is_in_discount
+            label.new(bar_index, lastPivotLow, "BOS ⚠", color=color_conflict_signal, textcolor=color.white, style=label.style_label_down)
+
+        lastPivotLow := na // Reset
+
+// --- LOGIKA 4: FVG & OB DARI SKRIP SMC (Opsional) ---
+if showFVG
+    if high[2] < low[0]
+        box.new(bar_index[2], high[2], bar_index, low[0], bgcolor=colorSMCBullish, border_color=color.blue, text="FVG Bullish")
+    if low[2] > high[0]
+        box.new(bar_index[2], low[2], bar_index, high[0], bgcolor=colorSMCBearish, border_color=color.red, text="FVG Bearish")
+if showOB
+    isBullishOB = close[1] < open[1] and close > high[1]
+    if isBullishOB
+        box.new(bar_index[1], high[1], bar_index, low[1], bgcolor=colorSMCBullish, border_color=color.blue, text="OB Bullish")
+    isBearishOB = close[1] > open[1] and close < low[1]
+    if isBearishOB
+        box.new(bar_index[1], high[1], bar_index, low[1], bgcolor=colorSMCBearish, border_color=color.red, text="OB Bearish")
